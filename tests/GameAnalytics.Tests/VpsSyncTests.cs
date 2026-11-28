@@ -63,7 +63,8 @@ public class VpsSyncTests
                 Epoch = 10,
                 TotalMatches = 200,
                 Accuracy = 0.935
-            });
+            },
+            apiKey: "test-sync-key");
 
         try
         {
@@ -71,7 +72,7 @@ public class VpsSyncTests
             await Task.Delay(200);
 
             using var httpClient = new HttpClient();
-            var syncService = new VpsSyncService(httpClient);
+            var syncService = new VpsSyncService(httpClient, new GameAnalytics.Infrastructure.Configuration.RiotApiOptions { VpsApiKey = "test-sync-key" });
             var baseUrl = $"http://127.0.0.1:{port}";
 
             // 1. Test status endpoint
@@ -94,6 +95,53 @@ public class VpsSyncTests
             Assert.True(dbOk);
             Assert.True(File.Exists(downloadedDb));
             Assert.Equal(6, new FileInfo(downloadedDb).Length);
+        }
+        finally
+        {
+            server.Stop();
+            cts.Cancel();
+            try { Directory.Delete(testDir, true); } catch { }
+        }
+    }
+
+    [Theory]
+    [InlineData(null, "/api/database", 401)]
+    [InlineData("wrong-key", "/api/database", 401)]
+    [InlineData("test-sync-key", "/api/database", 200)]
+    [InlineData(null, "/api/model", 401)]
+    [InlineData("test-sync-key", "/api/model", 200)]
+    [InlineData(null, "/api/status", 200)]
+    public async Task VpsHttpSyncServer_RequiresApiKeyExceptForStatus(string? key, string path, int expected)
+    {
+        Assert.Equal(expected, await GetStatusCodeAsync(5061, serverKey: "test-sync-key", key, path));
+    }
+
+    [Fact]
+    public async Task VpsHttpSyncServer_WithoutConfiguredKey_RejectsEveryKey()
+    {
+        Assert.Equal(401, await GetStatusCodeAsync(5062, serverKey: null, "", "/api/database"));
+        Assert.Equal(401, await GetStatusCodeAsync(5062, serverKey: null, "anything", "/api/database"));
+    }
+
+    private static async Task<int> GetStatusCodeAsync(int port, string? serverKey, string? clientKey, string path)
+    {
+        var testDir = Path.Combine(Path.GetTempPath(), $"vps_auth_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(testDir);
+        await File.WriteAllBytesAsync(Path.Combine(testDir, "fasttree_model.zip"), new byte[] { 1 });
+        var dbFile = Path.Combine(testDir, "game_analytics.db");
+        await File.WriteAllBytesAsync(dbFile, new byte[] { 1, 2 });
+
+        using var cts = new CancellationTokenSource();
+        var server = new VpsHttpSyncServer(port, testDir, dbFile, () => new VpsServerStatus { Status = "online" }, serverKey);
+        try
+        {
+            server.Start(_ => { }, cts.Token);
+            await Task.Delay(200);
+            using var http = new HttpClient();
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{port}{path}");
+            if (clientKey != null) request.Headers.Add(VpsHttpSyncServer.ApiKeyHeader, clientKey);
+            using var response = await http.SendAsync(request);
+            return (int)response.StatusCode;
         }
         finally
         {

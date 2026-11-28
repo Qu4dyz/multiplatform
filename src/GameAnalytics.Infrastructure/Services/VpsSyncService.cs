@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using GameAnalytics.Core.Entities;
 using GameAnalytics.Core.Interfaces;
+using GameAnalytics.Infrastructure.Configuration;
 
 namespace GameAnalytics.Infrastructure.Services;
 
@@ -10,10 +11,22 @@ public class VpsSyncService : IVpsSyncService
     private static readonly JsonSerializerOptions ReadOptions = new() { PropertyNameCaseInsensitive = true };
 
     private readonly HttpClient _httpClient;
+    private readonly RiotApiOptions? _options;
 
-    public VpsSyncService(HttpClient httpClient)
+    public VpsSyncService(HttpClient httpClient, RiotApiOptions? options = null)
     {
         _httpClient = httpClient;
+        _options = options;
+    }
+
+    // Key is read per request so a key changed in settings applies without restart.
+    private Task<HttpResponseMessage> GetAsync(string url, HttpCompletionOption completion, CancellationToken ct)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        var key = _options?.VpsApiKey;
+        if (!string.IsNullOrWhiteSpace(key))
+            request.Headers.TryAddWithoutValidation("X-Api-Key", key.Trim());
+        return _httpClient.SendAsync(request, completion, ct);
     }
 
     public async Task<VpsServerStatus?> GetServerStatusAsync(string vpsBaseUrl, CancellationToken ct = default)
@@ -26,7 +39,7 @@ public class VpsSyncService : IVpsSyncService
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(5));
 
-            var response = await _httpClient.GetAsync(url, cts.Token);
+            var response = await GetAsync(url, HttpCompletionOption.ResponseContentRead, cts.Token);
             if (!response.IsSuccessStatusCode) return null;
 
             var json = await response.Content.ReadAsStringAsync(cts.Token);
@@ -48,7 +61,7 @@ public class VpsSyncService : IVpsSyncService
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(30));
 
-            var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            var response = await GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             if (!response.IsSuccessStatusCode) return false;
 
             var targetDir = Path.GetDirectoryName(targetFilePath);
@@ -89,7 +102,7 @@ public class VpsSyncService : IVpsSyncService
             using (var headersCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 headersCts.CancelAfter(TimeSpan.FromSeconds(45));
-                response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, headersCts.Token);
+                response = await GetAsync(url, HttpCompletionOption.ResponseHeadersRead, headersCts.Token);
             }
             using var responseScope = response;
             if (!response.IsSuccessStatusCode) return false;

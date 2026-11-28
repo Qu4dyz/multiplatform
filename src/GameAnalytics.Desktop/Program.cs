@@ -201,7 +201,10 @@ sealed class Program
                     LastModelUpdate = fi?.LastWriteTimeUtc.ToString("o") ?? string.Empty,
                     Epoch = worker.CurrentEpoch
                 };
-            });
+            },
+            apiKey: riotOptions.VpsApiKey);
+        if (string.IsNullOrWhiteSpace(riotOptions.VpsApiKey))
+            Console.WriteLine("[VPS Sync Server] GAMEANALYTICS_SYNC_KEY не задано: /api/model і /api/database відповідатимуть 401.");
 
         using var cts = new CancellationTokenSource();
         syncServer.Start(Console.WriteLine, cts.Token);

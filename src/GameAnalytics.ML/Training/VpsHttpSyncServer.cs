@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using GameAnalytics.Core.Entities;
@@ -13,14 +14,20 @@ public class VpsHttpSyncServer : IDisposable
     private readonly string _modelDirectory;
     private readonly string _databasePath;
     private readonly Func<VpsServerStatus> _statusProvider;
+    private readonly byte[]? _apiKey;
     private HttpListener? _listener;
+
+    public const string ApiKeyHeader = "X-Api-Key";
 
     public VpsHttpSyncServer(
         int port,
         string modelDirectory,
         string databasePath,
-        Func<VpsServerStatus> statusProvider)
+        Func<VpsServerStatus> statusProvider,
+        string? apiKey = null)
     {
+        // No key configured = model and database endpoints stay closed (fail closed).
+        _apiKey = string.IsNullOrWhiteSpace(apiKey) ? null : Encoding.UTF8.GetBytes(apiKey.Trim());
         _port = port;
         _modelDirectory = modelDirectory;
         _databasePath = databasePath;
@@ -86,7 +93,7 @@ public class VpsHttpSyncServer : IDisposable
         // Enable CORS
         resp.AddHeader("Access-Control-Allow-Origin", "*");
         resp.AddHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-        resp.AddHeader("Access-Control-Allow-Headers", "Content-Type");
+        resp.AddHeader("Access-Control-Allow-Headers", "Content-Type, " + ApiKeyHeader);
 
         if (req.HttpMethod.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
         {
@@ -101,6 +108,7 @@ public class VpsHttpSyncServer : IDisposable
         {
             if (path == "" || path == "/api/status" || path == "/api/health")
             {
+                // Public on purpose: the VPS healthcheck timer polls it without a key.
                 var status = _statusProvider();
                 var json = JsonSerializer.Serialize(status, StatusJsonOptions);
                 var bytes = Encoding.UTF8.GetBytes(json);
@@ -109,6 +117,11 @@ public class VpsHttpSyncServer : IDisposable
                 resp.ContentLength64 = bytes.Length;
                 resp.StatusCode = (int)HttpStatusCode.OK;
                 await resp.OutputStream.WriteAsync(bytes);
+            }
+            else if (!IsAuthorized(req))
+            {
+                resp.StatusCode = (int)HttpStatusCode.Unauthorized;
+                log($"[VPS Sync Server] 401 {path} ← {req.RemoteEndPoint?.Address}");
             }
             else if (path == "/api/model" || path == "/api/model/m15")
             {
@@ -156,6 +169,13 @@ public class VpsHttpSyncServer : IDisposable
         {
             try { resp.Close(); } catch { }
         }
+    }
+
+    private bool IsAuthorized(HttpListenerRequest req)
+    {
+        var given = req.Headers[ApiKeyHeader];
+        return _apiKey != null && given != null &&
+               CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given.Trim()), _apiKey);
     }
 
     private async Task ServeModelFileAsync(

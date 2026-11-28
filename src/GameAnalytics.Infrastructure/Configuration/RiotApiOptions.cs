@@ -27,6 +27,9 @@ public class RiotApiOptions
     public bool UseMockFallback { get; set; } = true;
     public string VpsServerUrl { get; set; } = "http://209.74.79.152:5050";
 
+    /// <summary>Shared secret for the VPS sync server (X-Api-Key). Set in appsettings.local.json or env GAMEANALYTICS_SYNC_KEY, never in git.</summary>
+    public string VpsApiKey { get; set; } = string.Empty;
+
     /// <summary>
     /// Max seconds the HTTP client will block on a known Riot 429 before failing fast.
     /// Desktop default is 5 so Player Analytics cannot spin for minutes.
@@ -97,6 +100,8 @@ public class RiotApiOptions
                         options.RoutingRegion = localOptions.RoutingRegion;
                     if (!string.IsNullOrWhiteSpace(localOptions.VpsServerUrl))
                         options.VpsServerUrl = localOptions.VpsServerUrl;
+                    if (!string.IsNullOrWhiteSpace(localOptions.VpsApiKey))
+                        options.VpsApiKey = localOptions.VpsApiKey;
                     options.UseMockFallback = localOptions.UseMockFallback;
                     options.DemoTier = localOptions.DemoTier;
                     options.MaxRateLimitBlockSeconds = localOptions.MaxRateLimitBlockSeconds;
@@ -110,6 +115,12 @@ public class RiotApiOptions
         if (!string.IsNullOrWhiteSpace(envKey))
         {
             options.ApiKey = envKey.Trim();
+        }
+
+        var envSyncKey = Environment.GetEnvironmentVariable("GAMEANALYTICS_SYNC_KEY");
+        if (!string.IsNullOrWhiteSpace(envSyncKey))
+        {
+            options.VpsApiKey = envSyncKey.Trim();
         }
 
         return options;
@@ -147,7 +158,11 @@ public class RiotApiOptions
                 : "appsettings.local.json";
 
             WriteConfig(localPath);
-            WriteConfig(filePath);
+            // The sync key lives only in the gitignored local file; appsettings.json may be the tracked one.
+            var syncKey = VpsApiKey;
+            VpsApiKey = string.Empty;
+            try { WriteConfig(filePath); }
+            finally { VpsApiKey = syncKey; }
         }
         catch
         {
